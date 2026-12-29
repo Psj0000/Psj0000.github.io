@@ -2628,5 +2628,183 @@
       renderAll();
     })();
   </script>
+  <!-- ===== 메모 전체 복사 + 하단 여백 자동 확장 패치 ===== -->
+<script>
+(function () {
+  function getSafeBottom() {
+    let probe = document.getElementById('__safeBottomProbe');
+    if (!probe) {
+      probe = document.createElement('div');
+      probe.id = '__safeBottomProbe';
+      probe.style.cssText = 'position:fixed;bottom:0;left:0;height:env(safe-area-inset-bottom,0px);width:0;pointer-events:none;visibility:hidden;';
+      document.body.appendChild(probe);
+    }
+    return probe.getBoundingClientRect().height || 0;
+  }
+
+  function findDetailContext() {
+    const buttons = Array.from(document.querySelectorAll('button'));
+    const backBtn = buttons.find(b => b.offsetParent !== null && /목록으로/.test(b.textContent || ''));
+    if (!backBtn) return null;
+
+    let scope = backBtn.parentElement;
+    let textarea = null;
+    while (scope && scope !== document.body) {
+      const ta = Array.from(scope.querySelectorAll('textarea')).find(el => el.offsetParent !== null);
+      if (ta) { textarea = ta; break; }
+      scope = scope.parentElement;
+    }
+    if (!textarea) return null;
+
+    const scopeButtons = Array.from(scope.querySelectorAll('button')).filter(b => b.offsetParent !== null);
+    const saveBtn = scopeButtons.find(b => (b.textContent || '').trim() === '저장');
+    const titleInput = Array.from(scope.querySelectorAll('input[type="text"], input:not([type])')).find(el => el.offsetParent !== null);
+
+    let card = scope;
+    while (card && card !== document.body) {
+      const r = parseFloat(getComputedStyle(card).borderTopLeftRadius) || 0;
+      if (r >= 12) break;
+      card = card.parentElement;
+    }
+    if (!card || card === document.body) card = scope;
+
+    return { backBtn, saveBtn, titleInput, textarea, card, scope };
+  }
+
+  async function copyText(text) {
+    if (navigator.clipboard && window.isSecureContext) {
+      try {
+        await navigator.clipboard.writeText(text);
+        return true;
+      } catch (e) {}
+    }
+    const tmp = document.createElement('textarea');
+    tmp.value = text;
+    tmp.setAttribute('readonly', '');
+    tmp.style.cssText = 'position:fixed;top:-9999px;left:-9999px;opacity:0;';
+    document.body.appendChild(tmp);
+    tmp.focus();
+    tmp.setSelectionRange(0, text.length);
+    let ok = false;
+    try { ok = document.execCommand('copy'); } catch (e) {}
+    document.body.removeChild(tmp);
+    return ok;
+  }
+
+  function ensureCopyButton(ctx) {
+    if (!ctx.saveBtn || !ctx.saveBtn.parentElement) return;
+    if (ctx.saveBtn.parentElement.querySelector('#__singleMemoCopyBtn')) return;
+
+    const btn = document.createElement('button');
+    btn.id = '__singleMemoCopyBtn';
+    btn.type = 'button';
+    btn.textContent = '복사';
+    btn.className = ctx.saveBtn.className;
+
+    btn.addEventListener('click', async () => {
+      const latest = findDetailContext();
+      if (!latest) return;
+      const title = latest.titleInput ? latest.titleInput.value.trim() : '';
+      const body = latest.textarea ? latest.textarea.value.trim() : '';
+      const fullText = [title, body].filter(Boolean).join('\n\n');
+      if (!fullText) {
+        btn.textContent = '비어있음';
+        setTimeout(() => { btn.textContent = '복사'; }, 1200);
+        return;
+      }
+      const ok = await copyText(fullText);
+      btn.textContent = ok ? '복사됨' : '실패';
+      setTimeout(() => { btn.textContent = '복사'; }, 1300);
+    });
+
+    ctx.saveBtn.parentElement.insertBefore(btn, ctx.saveBtn);
+  }
+
+  function resizeMemoBox(ctx) {
+    const ta = ctx.textarea;
+    const card = ctx.card;
+    if (!ta || !card) return;
+
+    const vh = window.innerHeight;
+    const safeBottom = getSafeBottom();
+    const bottomMargin = safeBottom > 0 ? Math.max(safeBottom - 6, 22) : 22;
+
+    const prevScrollTop = ta.scrollTop;
+    const taRect = ta.getBoundingClientRect();
+    const cardRect = card.getBoundingClientRect();
+    const taTop = taRect.top + window.scrollY;
+    const belowInsideCard = Math.max(0, cardRect.bottom - taRect.bottom);
+
+    const minH = 180;
+    const capH = Math.max(minH, Math.floor(vh - bottomMargin - taTop - belowInsideCard));
+
+    const cs = getComputedStyle(ta);
+    const borderY = (parseFloat(cs.borderTopWidth) || 0) + (parseFloat(cs.borderBottomWidth) || 0);
+
+    ta.style.setProperty('min-height', '0px', 'important');
+    ta.style.setProperty('max-height', 'none', 'important');
+    ta.style.setProperty('height', '0px', 'important');
+    const contentH = ta.scrollHeight + borderY + 4;
+
+    // 짧은 메모도 무조건 하단 바 위까지 늘리고 싶으면 아래 줄을 const targetH = capH; 로 바꾸세요
+    const targetH = Math.min(Math.max(minH, contentH), capH);
+
+    ta.style.setProperty('min-height', minH + 'px', 'important');
+    ta.style.setProperty('max-height', capH + 'px', 'important');
+    ta.style.setProperty('height', targetH + 'px', 'important');
+    ta.style.setProperty('overflow-y', contentH > capH ? 'auto' : 'hidden', 'important');
+    ta.scrollTop = prevScrollTop;
+  }
+
+  const observeOpts = {
+    childList: true,
+    subtree: true,
+    attributes: true,
+    attributeFilter: ['style', 'class', 'hidden']
+  };
+  let rafId = 0;
+
+  const observer = new MutationObserver(() => syncAll());
+
+  function syncAll() {
+    if (rafId) cancelAnimationFrame(rafId);
+    rafId = requestAnimationFrame(() => {
+      rafId = 0;
+      observer.disconnect();
+      try {
+        const ctx = findDetailContext();
+        if (ctx) {
+          ensureCopyButton(ctx);
+          if (!ctx.textarea.dataset.__autoResizeBound) {
+            ctx.textarea.dataset.__autoResizeBound = '1';
+            ctx.textarea.addEventListener('input', () => {
+              observer.disconnect();
+              try {
+                const c = findDetailContext();
+                if (c) resizeMemoBox(c);
+              } finally {
+                observer.observe(document.body, observeOpts);
+              }
+            });
+          }
+          resizeMemoBox(ctx);
+        }
+      } finally {
+        observer.observe(document.body, observeOpts);
+      }
+    });
+  }
+
+  observer.observe(document.body, observeOpts);
+  document.addEventListener('click', () => {
+    setTimeout(syncAll, 30);
+    setTimeout(syncAll, 180);
+  }, true);
+  window.addEventListener('resize', syncAll);
+  window.addEventListener('orientationchange', () => setTimeout(syncAll, 200));
+  window.addEventListener('load', syncAll);
+  syncAll();
+})();
+</script>
 </body>
 </html>
