@@ -3438,6 +3438,49 @@
         init();
       }
     })();
-  </script>
+  </script><!-- 맨 밑 배경 고정 + 전체 카드만 아래로 살짝 내리기 -->
+<script>
+(function () {
+  const SHIFT_PX = 38; // 더 내리려면 숫자를 키우고(예: 48), 덜 내리려면 줄이세요(예: 25)
+
+  function shiftDown() {
+    const anchor =
+      document.querySelector('main, .app-card, #list-view, input[placeholder*="검색"]') ||
+      document.body.firstElementChild;
+    if (!anchor) return;
+
+    let topWrapper = anchor;
+    while (topWrapper.parentElement && topWrapper.parentElement !== document.body) {
+      topWrapper = topWrapper.parentElement;
+    }
+
+    const isCard =
+      topWrapper.tagName === 'MAIN' ||
+      topWrapper.classList.contains('app-card') ||
+      topWrapper.classList.contains('card');
+
+    const isFullWrapper =
+      !isCard &&
+      topWrapper !== document.body &&
+      topWrapper.getBoundingClientRect().width >= window.innerWidth - 4 &&
+      getComputedStyle(topWrapper).position !== 'fixed';
+
+    const target = isFullWrapper ? topWrapper : document.body;
+
+    if (!target.dataset.origPt) {
+      target.dataset.origPt = String(parseFloat(getComputedStyle(target).paddingTop) || 0);
+    }
+    const basePt = parseFloat(target.dataset.origPt) || 0;
+    target.style.setProperty('padding-top', (basePt + SHIFT_PX) + 'px', 'important');
+  }
+
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', shiftDown);
+  } else {
+    shiftDown();
+  }
+  window.addEventListener('load', shiftDown);
+})();
+</script>
 </body>
 </html>
