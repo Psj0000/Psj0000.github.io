@@ -3439,11 +3439,108 @@
       }
     })();
   </script><!-- 맨 밑 배경 고정 + 전체 카드만 아래로 살짝 내리기 -->
+<!-- 디자인 편집에 상단 위치(높이 조절) 기능 추가 -->
+<style id="__pmTopShiftStyle">
+  #__pmTopShiftBox {
+    margin: 0 0 10px 0;
+    padding: 8px 10px;
+    border-radius: 8px;
+    box-sizing: border-box;
+    font-family: inherit;
+    -webkit-text-size-adjust: 100%;
+  }
+  #__pmTopShiftBox.is-light {
+    background: rgba(0, 0, 0, 0.045);
+    border: 1px solid rgba(0, 0, 0, 0.08);
+    color: #333338;
+  }
+  #__pmTopShiftBox.is-dark {
+    background: rgba(255, 255, 255, 0.07);
+    border: 1px solid rgba(235, 200, 128, 0.22);
+    color: #f3ead8;
+  }
+  #__pmTopShiftBox .__ts-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin-bottom: 6px;
+    font-size: 11px;
+    line-height: 1.3;
+  }
+  #__pmTopShiftBox .__ts-right {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+  }
+  #__pmTopShiftBox .__ts-val {
+    font-variant-numeric: tabular-nums;
+    opacity: 0.85;
+    font-size: 10.5px;
+  }
+  #__pmTopShiftBox .__ts-reset {
+    border: none;
+    border-radius: 4px;
+    padding: 2px 6px;
+    font-size: 10px;
+    font-family: inherit;
+    cursor: pointer;
+    background: rgba(128, 128, 128, 0.22);
+    color: inherit;
+  }
+  #__pmTopShiftBox .__ts-range {
+    width: 100%;
+    margin: 0;
+    display: block;
+    cursor: pointer;
+    accent-color: #c8a258;
+  }
+  #__pmTopShiftBox.is-light .__ts-range {
+    accent-color: #48484f;
+  }
+</style>
+
 <script>
 (function () {
-  const SHIFT_PX = 38; // 더 내리려면 숫자를 키우고(예: 48), 덜 내리려면 줄이세요(예: 25)
+  if (window.__pmTopShiftLoaded) return;
+  window.__pmTopShiftLoaded = true;
 
-  function shiftDown() {
+  const LS_KEY = '__pmExt_topShiftPx_v1';
+  const DEFAULT_PX = 36;
+  const MIN_PX = 0;
+  const MAX_PX = 160;
+
+  function loadShift() {
+    try {
+      const raw = localStorage.getItem(LS_KEY);
+      if (raw !== null && !isNaN(Number(raw))) {
+        return Math.min(MAX_PX, Math.max(MIN_PX, Math.round(Number(raw))));
+      }
+    } catch (e) {}
+    return DEFAULT_PX;
+  }
+
+  function saveShift(px) {
+    try { localStorage.setItem(LS_KEY, String(px)); } catch (e) {}
+  }
+
+  function isDarkNow() {
+    const html = document.documentElement;
+    const body = document.body;
+    if (html.getAttribute('data-pm-dark') === '1') return true;
+    if (html.getAttribute('data-pm-dark') === '0') return false;
+    const cls = (html.className + ' ' + body.className).toLowerCase();
+    if (/night|dark/.test(cls)) return true;
+    const bg = getComputedStyle(body).backgroundColor || '';
+    const m = bg.match(/rgba?\((\d+),\s*(\d+),\s*(\d+)/);
+    if (m) {
+      const lum = (0.299 * +m[1] + 0.587 * +m[2] + 0.114 * +m[3]) / 255;
+      if (lum < 0.4) return true;
+    }
+    return false;
+  }
+
+  function applyTopShift(px) {
     const anchor =
       document.querySelector('main, .app-card, #list-view, input[placeholder*="검색"]') ||
       document.body.firstElementChild;
@@ -3462,7 +3559,7 @@
     const isFullWrapper =
       !isCard &&
       topWrapper !== document.body &&
-      topWrapper.getBoundingClientRect().width >= window.innerWidth - 4 &&
+      topWrapper.getBoundingClientRect().width >= window.innerWidth - 6 &&
       getComputedStyle(topWrapper).position !== 'fixed';
 
     const target = isFullWrapper ? topWrapper : document.body;
@@ -3471,15 +3568,142 @@
       target.dataset.origPt = String(parseFloat(getComputedStyle(target).paddingTop) || 0);
     }
     const basePt = parseFloat(target.dataset.origPt) || 0;
-    target.style.setProperty('padding-top', (basePt + SHIFT_PX) + 'px', 'important');
+    target.style.setProperty('padding-top', (basePt + px) + 'px', 'important');
+  }
+
+  function isVisible(el) {
+    if (!el || el === document.body || el === document.documentElement) return false;
+    const cs = getComputedStyle(el);
+    if (cs.display === 'none' || cs.visibility === 'hidden' || parseFloat(cs.opacity) === 0) return false;
+    const r = el.getBoundingClientRect();
+    return r.width > 40 && r.height > 40;
+  }
+
+  function findDesignEditorContainer() {
+    // 1) 화면에 보이는 range 슬라이더 기준으로 디자인 편집 본문 영역 탐색
+    const ranges = Array.from(document.querySelectorAll('input[type="range"]')).filter(
+      el => !el.closest('#__pmTopShiftBox') && isVisible(el)
+    );
+    if (ranges.length > 0) {
+      let cur = ranges[0].parentElement;
+      while (cur && cur !== document.body) {
+        const cs = getComputedStyle(cur);
+        const r = cur.getBoundingClientRect();
+        if ((cs.overflowY === 'auto' || cs.overflowY === 'scroll') && r.height >= 90) {
+          return cur;
+        }
+        if (cs.position === 'fixed' && r.width < window.innerWidth + 4 && r.height >= 120) {
+          return cur;
+        }
+        cur = cur.parentElement;
+      }
+      return ranges[0].parentElement;
+    }
+
+    // 2) 현재 탭에 슬라이더가 없는 경우 '디자인 편집' 텍스트가 포함된 열린 패널 탐색
+    const candidates = Array.from(document.querySelectorAll('div, section, aside')).filter(el => {
+      if (el.id === '__pmTopShiftBox' || el.closest('#__pmTopShiftBox')) return false;
+      if (!isVisible(el)) return false;
+      const r = el.getBoundingClientRect();
+      if (r.height < 140 || r.height > window.innerHeight * 0.94) return false;
+      const txt = el.textContent || '';
+      return /디자인\s*편집/.test(txt) && /(레이어|글씨|여백|초기화|배경|닫기)/.test(txt);
+    });
+
+    if (candidates.length === 0) return null;
+    // 가장 안쪽(구체적인) 패널 선택
+    candidates.sort((a, b) => a.getBoundingClientRect().height - b.getBoundingClientRect().height);
+    const panel = candidates[0];
+
+    const scrollChild = Array.from(panel.querySelectorAll('div')).find(c => {
+      if (!isVisible(c)) return false;
+      const cs = getComputedStyle(c);
+      return (cs.overflowY === 'auto' || cs.overflowY === 'scroll') && c.getBoundingClientRect().height >= 80;
+    });
+    return scrollChild || panel;
+  }
+
+  function injectShiftControl() {
+    const container = findDesignEditorContainer();
+    if (!container) return;
+
+    let box = document.getElementById('__pmTopShiftBox');
+    const dark = isDarkNow();
+
+    if (box) {
+      box.className = dark ? 'is-dark' : 'is-light';
+      if (!container.contains(box)) {
+        container.insertBefore(box, container.firstChild);
+      }
+      return;
+    }
+
+    const currentPx = loadShift();
+    box = document.createElement('div');
+    box.id = '__pmTopShiftBox';
+    box.className = dark ? 'is-dark' : 'is-light';
+    box.innerHTML = `
+      <div class="__ts-head">
+        <span>전체 상단 위치 (높이 조절)</span>
+        <span class="__ts-right">
+          <span class="__ts-val" id="__pmTopShiftVal">${currentPx}px</span>
+          <button type="button" class="__ts-reset" id="__pmTopShiftReset">기본</button>
+        </span>
+      </div>
+      <input type="range" class="__ts-range" id="__pmTopShiftRange" min="${MIN_PX}" max="${MAX_PX}" step="1" value="${currentPx}">
+    `;
+
+    const range = box.querySelector('#__pmTopShiftRange');
+    const valEl = box.querySelector('#__pmTopShiftVal');
+    const resetBtn = box.querySelector('#__pmTopShiftReset');
+
+    const update = (v) => {
+      const n = Math.min(MAX_PX, Math.max(MIN_PX, Math.round(Number(v) || 0)));
+      range.value = String(n);
+      valEl.textContent = n + 'px';
+      saveShift(n);
+      applyTopShift(n);
+    };
+
+    box.addEventListener('click', e => e.stopPropagation());
+    range.addEventListener('input', () => update(range.value));
+    resetBtn.addEventListener('click', () => update(0));
+
+    // 헤더만 있는 컨테이너에 직접 붙는 경우 첫 헤더 다음으로 삽입
+    if (container.children.length >= 2 && /디자인\s*편집/.test(container.firstElementChild.textContent || '')) {
+      container.firstElementChild.insertAdjacentElement('afterend', box);
+    } else {
+      container.insertBefore(box, container.firstChild);
+    }
+  }
+
+  let raf = 0;
+  function sync() {
+    if (raf) cancelAnimationFrame(raf);
+    raf = requestAnimationFrame(() => {
+      raf = 0;
+      applyTopShift(loadShift());
+      injectShiftControl();
+    });
+  }
+
+  const obs = new MutationObserver(sync);
+  function start() {
+    applyTopShift(loadShift());
+    obs.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['class', 'style'] });
+    document.addEventListener('click', () => {
+      setTimeout(sync, 40);
+      setTimeout(sync, 180);
+    }, true);
+    window.addEventListener('resize', sync);
   }
 
   if (document.readyState === 'loading') {
-    document.addEventListener('DOMContentLoaded', shiftDown);
+    document.addEventListener('DOMContentLoaded', start);
   } else {
-    shiftDown();
+    start();
   }
-  window.addEventListener('load', shiftDown);
+  window.addEventListener('load', sync);
 })();
 </script>
 </body>
