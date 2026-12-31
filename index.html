@@ -3023,61 +3023,111 @@
         }
       }
 
+      async function connectFirebase(rawCfg, email, password, isSignUp) {const FB_APP_NAME = 'pm_notepad_main';
+
+      function clearAuthListener() {
+        if (typeof fbState.authUnsub === 'function') {
+          try { fbState.authUnsub(); } catch (e) {}
+          fbState.authUnsub = null;
+        }
+      }
+
+      async function getOrInitFirebaseApp(cfg) {
+        const apps = window.firebase.apps || [];
+        const existing = apps.find(a => a.name === FB_APP_NAME);
+        if (existing) {
+          const opts = existing.options || {};
+          if (
+            opts.apiKey === cfg.apiKey &&
+            opts.projectId === cfg.projectId &&
+            (opts.databaseURL || '') === (cfg.databaseURL || '')
+          ) {
+            return existing;
+          }
+          try { await existing.delete(); } catch (e) {}
+        }
+        return window.firebase.initializeApp(cfg, FB_APP_NAME);
+      }
+
       async function connectFirebase(rawCfg, email, password, isSignUp) {
         const cfg = parseFirebaseConfig(rawCfg);
         if (!email || !email.includes('@')) throw new Error('올바른 이메일을 입력해 주세요.');
         if (!password || password.length < 6) throw new Error('비밀번호는 6자 이상 입력해 주세요.');
 
-        await dbSetMeta('fbConfig', rawCfg.trim());
+        const trimmedCfg = rawCfg.trim();
+        await dbSetMeta('fbConfig', trimmedCfg);
+        if (trimmedCfg.length < 4000) safeLSSet('pm_fb_cfg_v2', trimmedCfg);
+
         fbState.mode = cfg.databaseURL ? 'rtdb' : 'firestore';
         setFbStatus('Firebase에 연결하는 중...', 'normal');
         await ensureFirebaseSDK(fbState.mode);
 
+        clearAuthListener();
         clearCloudListeners();
-        if (fbState.app) {
-          try { await fbState.app.delete(); } catch (e) {}
-          fbState.app = null;
-        }
-        fbState.app = window.firebase.initializeApp(cfg, 'pm_notepad_' + Date.now());
+
+        fbState.app = await getOrInitFirebaseApp(cfg);
         fbState.auth = fbState.app.auth();
         fbState.db = fbState.mode === 'rtdb' ? fbState.app.database() : fbState.app.firestore();
+
+        try {
+          await fbState.auth.setPersistence(window.firebase.auth.Auth.Persistence.LOCAL);
+        } catch (e) {}
 
         const cred = isSignUp
           ? await fbState.auth.createUserWithEmailAndPassword(email.trim(), password)
           : await fbState.auth.signInWithEmailAndPassword(email.trim(), password);
 
         await dbSetMeta('fbAutoConnect', true);
+        safeLSSet('pm_fb_auto_v2', '1');
         await attachCloudListeners(cred.user);
         showToast(isSignUp ? '회원가입 및 클라우드 연결 완료' : '클라우드 로그인 완료');
       }
 
       async function tryAutoReconnectFirebase() {
         try {
-          const auto = await dbGetMeta('fbAutoConnect', false);
-          const rawCfg = await dbGetMeta('fbConfig', '');
+          const auto = (await dbGetMeta('fbAutoConnect', false)) || safeLSGet('pm_fb_auto_v2') === '1';
+          const rawCfg = (await dbGetMeta('fbConfig', '')) || safeLSGet('pm_fb_cfg_v2') || '';
           if (!auto || !rawCfg) return;
+
           const cfg = parseFirebaseConfig(rawCfg);
           fbState.mode = cfg.databaseURL ? 'rtdb' : 'firestore';
+          setFbStatus('클라우드 로그인 유지 확인 중...', 'normal');
           await ensureFirebaseSDK(fbState.mode);
 
-          fbState.app = window.firebase.initializeApp(cfg, 'pm_notepad_auto_' + Date.now());
+          fbState.app = await getOrInitFirebaseApp(cfg);
           fbState.auth = fbState.app.auth();
           fbState.db = fbState.mode === 'rtdb' ? fbState.app.database() : fbState.app.firestore();
 
-          fbState.auth.onAuthStateChanged(user => {
-            if (user && !fbState.user) attachCloudListeners(user);
+          try {
+            await fbState.auth.setPersistence(window.firebase.auth.Auth.Persistence.LOCAL);
+          } catch (e) {}
+
+          clearAuthListener();
+          fbState.authUnsub = fbState.auth.onAuthStateChanged(user => {
+            if (user) {
+              if (!fbState.user || fbState.user.uid !== user.uid) {
+                attachCloudListeners(user);
+              }
+            } else if (!fbState.user) {
+              setFbStatus('현재 로컬 저장소 모드입니다. (다시 로그인해 주세요)', 'normal');
+            }
           });
-        } catch (e) {}
+        } catch (e) {
+          setFbStatus('현재 로컬 저장소 모드입니다.', 'normal');
+        }
       }
 
       async function disconnectFirebase() {
+        clearAuthListener();
         clearCloudListeners();
         try { if (fbState.auth) await fbState.auth.signOut(); } catch (e) {}
         fbState.user = null;
         await dbSetMeta('fbAutoConnect', false);
+        safeLSRemove('pm_fb_auto_v2');
         setFbStatus('현재 로컬 저장소 모드입니다.', 'normal');
         showToast('클라우드 연결을 해제했습니다.');
       }
+
 
       /* =========================================================================
          9. 백업 · 내보내기 · 클라우드 모달
